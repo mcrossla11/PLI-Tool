@@ -528,8 +528,6 @@ function Tab05({xd, td2, gen, setGen, ai, setAi, grp}) {
   const totalExcl = tested.reduce((s,r)=>s+r.xout,0);
   const totalCY   = tested.reduce((s,r)=>s+r.cyI,0);
 
-  // NOTE: Direct calls to api.anthropic.com are blocked by CORS in browsers.
-  // For production, route this through a backend proxy endpoint (e.g. /api/brief).
   async function generateBrief() {
     setGen(true); setAi("");
     try {
@@ -540,7 +538,7 @@ function Tab05({xd, td2, gen, setGen, ai, setAi, grp}) {
         return `${GL[r.k].entity} (${r.pm}): PLI ${pct}% — ${s} arm's length range${adj>0?`, proposed adj USD ${(adj/1e6).toFixed(1)}M`:""}`;
       }).join("\n");
       const prompt=`Senior TP partner brief for Tax Director. Declarative, no hedging, numbers-first.\n\nTNMM FY 2024:\n${lines}\n\n1x adjustments: USD ${(totalExcl/1e6).toFixed(1)}M excluded. CY TP included: USD ${(totalCY/1e6).toFixed(1)}M.\nDistributor OM%: Q1 ${AOM.q1}%, Med ${AOM.med}%, Q3 ${AOM.q3}%. Manufacturer MOTC: Q1 ${AMF.q1}%, Med ${AMF.med}%, Q3 ${AMF.q3}%. Service MOTC: Q1 ${ASV.q1}%, Med ${ASV.med}%, Q3 ${ASV.q3}%.\n\nUse EXACTLY these headers:\n**SITUATION** (2-3 sentences)\n**KEY FINDINGS** (4 bullets with "- ")\n**RISK ASSESSMENT** (2-3 sentences naming risky entities)\n**RECOMMENDATION** (4 numbered items, start with action verb)\n**NEXT STEPS** (3 items: "Immediate: ...", "30-Day: ...", "60-Day: ...")`;
-      const resp=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:"claude-sonnet-4-20250514",max_tokens:1200,messages:[{role:"user",content:prompt}]})});
+      const resp=await fetch("/api/brief",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({prompt})});
       const d=await resp.json();
       setAi(d.content?.map(c=>c.text||"").join("")||"Unable to generate summary.");
     } catch { setAi("Error generating summary. Please retry."); }
