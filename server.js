@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express from 'express';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
@@ -27,14 +28,18 @@ app.post('/api/brief', async (req, res) => {
         'anthropic-version': '2023-06-01'
       },
       body: JSON.stringify({
-        model: 'claude-sonnet-4-20250514',
+        model: 'claude-sonnet-4-6',
         max_tokens: 1200,
         messages: [{ role: 'user', content: prompt }]
       })
     });
     const data = await upstream.json();
+    if (!upstream.ok) {
+      return res.status(upstream.status).json({ error: data.error?.message || 'AI service error.' });
+    }
     res.json(data);
-  } catch {
+  } catch (err) {
+    console.error('Anthropic upstream error:', err);
     res.status(500).json({ error: 'Failed to reach AI service. Please retry.' });
   }
 });

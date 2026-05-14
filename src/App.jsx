@@ -114,22 +114,18 @@ function proc(entityKey, xd, td) {
       else opex += val.v;
     }
   });
-  let cyI=0, pyE=0;
+  let cyI=0;
   TPA.filter(t => t.e===entityKey).forEach(tp => {
     const dk = `TP:${entityKey}:${tp.p}`;
     const def = tp.t==="CY" ? "include" : "exclude";
-    const dec = td[dk] ?? def;
-    if (dec==="include") cyI += tp.u;
-    else pyE += tp.u;
+    if ((td[dk] ?? def) === "include") cyI += tp.u;
   });
   const tc = cogs+opex;
   const eb = rev - tc + cyI;
-  const om = rev>0 ? eb/rev : 0;
-  const mo = tc>0  ? eb/tc  : 0;
   const pm = raw.pm;
-  const pl = (pm==="MOTC"||pm==="MOTC-SVC") ? mo : om;
+  const pl = (pm==="MOTC"||pm==="MOTC-SVC") ? (tc>0 ? eb/tc : 0) : (rev>0 ? eb/rev : 0);
   const al = getALR(pm);
-  return {raw, unified, rev, cogs, opex, xout, tc, cyI, pyE, eb, om, mo, pl, pm, al};
+  return {raw, unified, rev, cogs, opex, xout, tc, cyI, eb, pl, pm, al};
 }
 
 function gst(pl, al) {
@@ -195,8 +191,8 @@ function RevTip({u}) {
   return (
     <div style={{fontSize:"12px",lineHeight:1.7}}>
       <div style={{color:"#9aa0b0",marginBottom:"6px",fontSize:"11px",textTransform:"uppercase"}}>Revenue accounts</div>
-      {rows.map(v=>v.accs.map((a,i)=>(
-        <div key={i} style={{display:"flex",justifyContent:"space-between",gap:"12px"}}>
+      {rows.flatMap(v=>v.accs.map(a=>(
+        <div key={a.a} style={{display:"flex",justifyContent:"space-between",gap:"12px"}}>
           <span style={{color:"#9aa0b0",fontFamily:"monospace",fontSize:"11px"}}>{a.a}</span>
           <span style={{color:"#c8c4bc",flex:1,marginLeft:"8px",fontSize:"11px"}}>{a.d}</span>
           <span style={{color:"#6abf7e"}}>{fM(a.v)}</span>
@@ -504,7 +500,7 @@ function Tab04({xd, td2, grp}) {
         })}
       </div>
       <div style={{display:"flex",justifyContent:"flex-end",marginTop:"8px"}}>
-        <button onClick={()=>exportToExcel(grp)}
+        <button onClick={()=>exportToExcel(grp, xd, td2)}
           style={{background:"#131925",border:"1px solid #1a6b34",borderRadius:"5px",color:"#6abf7e",fontSize:"12px",fontWeight:600,padding:"9px 20px",cursor:"pointer",display:"flex",alignItems:"center",gap:"8px"}}>
           ↓ Export to Excel
         </button>
@@ -523,8 +519,6 @@ function Tab05({xd, td2, gen, setGen, ai, setAi, grp}) {
   const below   = tested.filter(r=>r.pl*100<r.al.q1);
   const above   = tested.filter(r=>r.pl*100>r.al.q3);
   const within  = tested.filter(r=>r.pl*100>=r.al.q1&&r.pl*100<=r.al.q3);
-  const riskLvl = below.length>=2?"ELEVATED":below.length===1?"MODERATE":"LOW";
-  const riskCol = riskLvl==="ELEVATED"?M.red:riskLvl==="MODERATE"?M.yellow:"#6abf7e";
   const totalExcl = tested.reduce((s,r)=>s+r.xout,0);
   const totalCY   = tested.reduce((s,r)=>s+r.cyI,0);
 
@@ -540,7 +534,7 @@ function Tab05({xd, td2, gen, setGen, ai, setAi, grp}) {
       const prompt=`Senior TP partner brief for Tax Director. Declarative, no hedging, numbers-first.\n\nTNMM FY 2024:\n${lines}\n\n1x adjustments: USD ${(totalExcl/1e6).toFixed(1)}M excluded. CY TP included: USD ${(totalCY/1e6).toFixed(1)}M.\nDistributor OM%: Q1 ${AOM.q1}%, Med ${AOM.med}%, Q3 ${AOM.q3}%. Manufacturer MOTC: Q1 ${AMF.q1}%, Med ${AMF.med}%, Q3 ${AMF.q3}%. Service MOTC: Q1 ${ASV.q1}%, Med ${ASV.med}%, Q3 ${ASV.q3}%.\n\nUse EXACTLY these headers:\n**SITUATION** (2-3 sentences)\n**KEY FINDINGS** (4 bullets with "- ")\n**RISK ASSESSMENT** (2-3 sentences naming risky entities)\n**RECOMMENDATION** (4 numbered items, start with action verb)\n**NEXT STEPS** (3 items: "Immediate: ...", "30-Day: ...", "60-Day: ...")`;
       const resp=await fetch("/api/brief",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({prompt})});
       const d=await resp.json();
-      setAi(d.content?.map(c=>c.text||"").join("")||"Unable to generate summary.");
+      setAi(resp.ok ? (d.content?.map(c=>c.text||"").join("")||"Unable to generate summary.") : (d.error||"Server error. Please retry."));
     } catch { setAi("Error generating summary. Please retry."); }
     setGen(false);
   }
@@ -710,7 +704,7 @@ function Tab06() {
 }
 
 // ── EXCEL EXPORT ─────────────────────────────────────────────────────────────
-function exportToExcel(grp) {
+function exportToExcel(grp, xd, td2) {
   const wb = XLSX.utils.book_new();
 
   const sumRows = [
@@ -719,25 +713,12 @@ function exportToExcel(grp) {
     ["Entity","Role","PLI Method","Adjusted PLI","A/L Range Q1","Median","Q3","Status"],
   ];
   const tested = ["UK","DE","CA","IT","FR"];
-  const ALRMap = {"OM%":AOM,"MOTC":AMF,"MOTC-SVC":ASV};
   tested.forEach(k=>{
-    const r=GL[k];
-    const al=ALRMap[r.pm]||AOM;
-    let rev=0,cogs=0,opex=0,oneX=0,nonOp=0;
-    r.lines.forEach(l=>{
-      const v=l.v*(FX[r.ccy]||1);
-      const c=CM[l.a];
-      if(!c)return;
-      if(c.c==="Revenue")rev+=v;
-      else if(c.c==="COGS")cogs+=v;
-      else if(c.c==="OpEx"){if(l.f==="1x")oneX+=v;else opex+=v;}
-      else if(c.c==="NonOp")nonOp+=v;
-    });
-    const tc=cogs+opex, eb=rev-tc;
-    const pli=(r.pm==="MOTC"||r.pm==="MOTC-SVC")?eb/tc:eb/rev;
-    const pct=(pli*100).toFixed(1)+"%";
-    const status=pli*100<al.q1?"Below Range":pli*100>al.q3?"Above Range":"Within Range";
-    sumRows.push([r.entity,r.role,r.pm,pct,al.q1+"%",al.med+"%",al.q3+"%",status]);
+    const r = proc(k, xd, td2);
+    const al = r.al;
+    const pct = fP(r.pl);
+    const st  = gst(r.pl, al);
+    sumRows.push([GL[k].entity, GL[k].role, r.pm, pct, al.q1+"%", al.med+"%", al.q3+"%", st.l]);
   });
   const wsSummary = XLSX.utils.aoa_to_sheet(sumRows);
   XLSX.utils.book_append_sheet(wb, wsSummary, "Summary");
@@ -817,7 +798,7 @@ function Tab00({grp}) {
     setRows(prev => prev.map(r => r.id===id ? {...r,[key]:val} : r));
   }
   function addRow() {
-    const newId = Math.max(...rows.map(r=>r.id))+1;
+    const newId = rows.length > 0 ? Math.max(...rows.map(r=>r.id))+1 : 1;
     setRows(prev => [...prev, {id:newId,entity:"",counterparty:"",type:"",char:"",pli:"",range:""}]);
     setEditing({row:newId, col:"entity"});
   }
